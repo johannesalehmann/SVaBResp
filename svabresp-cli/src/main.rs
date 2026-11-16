@@ -16,6 +16,8 @@ struct Arguments {
     constants: String,
     #[arg(short, long, value_name = "FILE")]
     scheduler: Option<String>,
+    #[arg(short, long, value_name = "NAME")]
+    player: Option<String>,
 }
 
 #[derive(Clone, Debug)]
@@ -74,6 +76,7 @@ fn main() {
         &arguments.constants,
         grouping.as_mut(),
         arguments.scheduler.as_deref(),
+        arguments.player.as_deref(),
     );
     println!("{responsibility}");
 }

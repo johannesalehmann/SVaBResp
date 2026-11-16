@@ -1,6 +1,6 @@
 use crate::build::build;
 use crate::coop_game_solver::build_cooperative_game;
-use crate::grouping::{Grouping, GroupingScheme};
+use crate::grouping::{Grouping, GroupingScheme, StateIdx};
 use crate::preprocessing::potentially_responsible_states;
 use crate::responsibility::Responsibility;
 use crate::scheduler::PartialScheduler;
@@ -9,6 +9,8 @@ use prism_model_builder::probabilistic_models::traits::{
     ReadAtomicPropositionsMaybe, ReadInitialStatesMaybe,
 };
 use prism_model_builder::queries::ProcessedQuery;
+use probabilistic_models::DefaultIx;
+use probabilistic_models::base_model::{AnyBaseModel, Mdp, TransitionSystem, TurnBased};
 use probabilistic_models::traits::{ReadChoiceLabelsMaybe, ReadValuationsMaybe};
 use probabilistic_properties::{NonDeterminismKind, PathFormula, Query, StateFormula};
 use tiny_pmc::{API, OptionalModel};
@@ -27,6 +29,7 @@ pub fn compute_responsibility_from_files(
     constants: &str,
     grouping: &mut dyn GroupingScheme,
     scheduler_file: Option<&str>,
+    player: Option<&str>,
 ) -> Responsibility {
     let mut built = build(files, constants, grouping);
     let scheduler = scheduler_file.map(|path| parse_scheduler(&mut built.model, path));
@@ -35,6 +38,7 @@ pub fn compute_responsibility_from_files(
         &built.query,
         built.grouping,
         scheduler.as_ref(),
+        player,
     )
 }
 
@@ -57,6 +61,7 @@ pub fn compute_responsibility(
     query: &ProcessedQuery<API>,
     grouping: Grouping,
     scheduler: Option<&PartialScheduler>,
+    player: Option<&str>,
 ) -> Responsibility {
     let model = model
         .try_with_atomic_propositions()
@@ -78,13 +83,23 @@ pub fn compute_responsibility(
         panic!("Can only handle queries of form `Pmax=? [F some_expression]");
     };
 
+    let mut controlled_states = None;
+    let model = model.map_base(|base| {
+        let (base, controlled) = game_to_single_player_model(base, player);
+        controlled_states = controlled;
+        base
+    });
     if model.base_is_mdp() {
         let mdp = model.base_into_mdp().unwrap();
         let goal_states = To1::with_entries(mdp.atomic_propositions[*goal].values().as_slice());
 
-        let potentially_responsible = potentially_responsible_states(&mdp.base);
-        let (restricted, link) =
-            grouping.restrict_to_potentially_responsible(&potentially_responsible);
+        let mut potentially_responsible = potentially_responsible_states(&mdp.base);
+        if let Some(controlled) = &controlled_states {
+            for (responsible, &controlled) in potentially_responsible.iter_mut().zip(controlled) {
+                *responsible &= controlled;
+            }
+        }
+        let (restricted, link) = grouping.restrict_to_states(&potentially_responsible);
         let parallel_groups = std::thread::available_parallelism().map_or(0, |n| n.get().ilog2());
         let coop_game = build_cooperative_game(
             mdp.base,
@@ -104,4 +119,45 @@ pub fn compute_responsibility(
     } else {
         panic!("Unsupported model type: {:?}", model.base.model_type())
     }
+}
+
+fn game_to_single_player_model(
+    base: AnyBaseModel,
+    player: Option<&str>,
+) -> (AnyBaseModel, Option<To1<StateIdx, bool>>) {
+    match base {
+        AnyBaseModel::StochasticGame(game) => {
+            let controlled = states_controlled_by(&game.players, player);
+            (
+                AnyBaseModel::Mdp(Mdp::with_graph(game.graph)),
+                Some(controlled),
+            )
+        }
+        AnyBaseModel::NonstochasticGame(game) => {
+            let controlled = states_controlled_by(&game.players, player);
+            (
+                AnyBaseModel::TransitionSystem(TransitionSystem::with_graph(game.graph)),
+                Some(controlled),
+            )
+        }
+        other => {
+            if player.is_some() {
+                panic!("Players are not supported for non-game models");
+            }
+            (other, None)
+        }
+    }
+}
+
+fn states_controlled_by(
+    owners: &TurnBased<DefaultIx>,
+    player: Option<&str>,
+) -> To1<StateIdx, bool> {
+    let player =
+        player.expect("Game models can only be handled when a player is explicitly specified");
+    let player = owners
+        .players
+        .index_by_name(player)
+        .unwrap_or_else(|| panic!("The game has no player `{player}`"));
+    owners.state_to_owner.map(|&owner| owner == player)
 }

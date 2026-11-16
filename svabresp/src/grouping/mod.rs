@@ -42,18 +42,13 @@ impl Grouping {
         }
     }
 
-    pub fn restrict_to_potentially_responsible(
-        &self,
-        potentially_responsible: &To1<StateIdx, bool>,
-    ) -> (Self, GroupingLink) {
+    pub fn restrict_to_states(&self, states: &To1<StateIdx, bool>) -> (Self, GroupingLink) {
         let mut groups = Vec::new();
         let mut original_index = Vec::new();
         let mut always_adversarial = self.always_adversarial.clone();
         for (index, group) in self.groups.iter().enumerate() {
-            let (states, discarded): (Vec<_>, Vec<_>) = group
-                .states
-                .iter()
-                .partition(|&&state| potentially_responsible[state]);
+            let (states, discarded): (Vec<_>, Vec<_>) =
+                group.states.iter().partition(|&&state| states[state]);
             always_adversarial.extend(discarded);
             if !states.is_empty() {
                 groups.push(StateGroup {
