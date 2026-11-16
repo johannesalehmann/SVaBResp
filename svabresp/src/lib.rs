@@ -45,14 +45,11 @@ fn parse_scheduler(model: &mut OptionalModel, path: &str) -> PartialScheduler {
         .unwrap_or_else(|e| panic!("Failed to read scheduler file `{path}`: {e}"));
     let model = model
         .as_ref()
-        .base_into_mdp()
-        .expect("Schedulers can only be used for MDPs")
         .try_with_choice_labels()
         .expect("Schedulers can only be used for models with choice labels")
         .try_with_valuations()
         .expect("Schedulers can only be used for models with state valuations");
-    let scheduler = PartialScheduler::parse(&model, file);
-    scheduler
+    probabilistic_models::for_concrete_base!(model, |m| PartialScheduler::parse(&m, file))
 }
 
 pub fn compute_responsibility(
