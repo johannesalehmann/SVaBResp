@@ -18,6 +18,13 @@ struct Arguments {
     scheduler: Option<String>,
     #[arg(short, long, value_name = "NAME")]
     player: Option<String>,
+    #[arg(
+        long,
+        value_name = "MODEL_OR_PROPERTY",
+        num_args = 1..,
+        help = "Compare the responsibility values to this model. May be followed by multiple files (e.g. model and property)"
+    )]
+    compare: Option<Vec<String>>,
 }
 
 #[derive(Clone, Debug)]
@@ -70,13 +77,21 @@ impl Grouping {
 
 fn main() {
     let arguments = Arguments::parse();
-    let mut grouping = arguments.grouping.scheme();
-    let responsibility = compute_responsibility_from_files(
-        &arguments.files,
-        &arguments.constants,
-        grouping.as_mut(),
-        arguments.scheduler.as_deref(),
-        arguments.player.as_deref(),
-    );
-    println!("{responsibility}");
+    let compute = |files: &[String]| {
+        compute_responsibility_from_files(
+            files,
+            &arguments.constants,
+            arguments.grouping.scheme().as_mut(),
+            arguments.scheduler.as_deref(),
+            arguments.player.as_deref(),
+        )
+    };
+    let responsibility = compute(&arguments.files);
+    match &arguments.compare {
+        None => println!("{responsibility}"),
+        Some(compare_files) => {
+            let _compared = compute(compare_files);
+            todo!("print groups whose responsibility changed the most")
+        }
+    }
 }
